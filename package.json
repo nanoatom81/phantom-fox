@@ -1,0 +1,38 @@
+{
+  "name": "phantom-fox",
+  "version": "1.0.0",
+  "description": "Stealth headless browser server for AI agents — fingerprint spoofing, bot detection evasion, REST API with accessibility snapshots.",
+  "type": "module",
+  "main": "src/server.js",
+  "bin": {
+    "phantom-fox": "src/cli.js"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node tests/run-tests.js",
+    "postinstall": "node src/install-browser.js || echo 'Browser install skipped — run: npx playwright install chromium'"
+  },
+  "keywords": [
+    "stealth",
+    "browser",
+    "headless",
+    "anti-detection",
+    "fingerprint",
+    "playwright",
+    "ai-agent",
+    "scraping",
+    "bot-detection",
+    "cloudflare"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "playwright": "^1.52.0",
+    "express": "^4.21.0",
+    "cors": "^2.8.5",
+    "uuid": "^10.0.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
