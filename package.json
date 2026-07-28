@@ -1,7 +1,7 @@
 {
   "name": "phantom-fox",
   "version": "1.0.0",
-  "description": "Stealth headless browser server for AI agents — fingerprint spoofing, bot detection evasion, REST API with accessibility snapshots.",
+  "description": "Stealth headless browser server for AI agents — binary-level anti-detection via Patchright, REST API with accessibility snapshots.",
   "type": "module",
   "main": "src/server.js",
   "bin": {
@@ -27,7 +27,7 @@
   ],
   "license": "MIT",
   "dependencies": {
-    "playwright": "^1.52.0",
+    "patchright": "^1.52.0",
     "express": "^4.21.0",
     "cors": "^2.8.5",
     "uuid": "^10.0.0"

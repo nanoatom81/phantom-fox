@@ -2,7 +2,7 @@
  * REST API server — Express app exposing the stealth browser as an HTTP API.
  *
  * Endpoints:
- *   POST   /tabs                    Create a new tab (with optional URL, proxy, cookies, fingerprint)
+ *   POST   /tabs                    Create a new tab (with optional URL, proxy, cookies, userAgent, locale, timezone)
  *   GET    /tabs                    List open tabs (optional ?userId=)
  *   GET    /tabs/:id                Get tab info
  *   DELETE /tabs/:id                Close tab
@@ -54,30 +54,24 @@ app.get('/health', (req, res) => {
 // ─── Tab lifecycle ────────────────────────────────────
 app.post('/tabs', authMiddleware, async (req, res) => {
   try {
-    const { url, proxy, userId, cookies, netscapeCookies, headers, fingerprintOverrides, fingerprint } = req.body;
-    const { tabId, page, fingerprint: fp } = await browserManager.createTab({
+    const { url, proxy, userId, cookies, netscapeCookies, headers, userAgent, locale, timezone, viewport } = req.body;
+    const { tabId, page } = await browserManager.createTab({
       url,
       proxy,
       userId,
       cookies,
       netscapeCookies,
       headers,
-      fingerprintOverrides,
-      fingerprint,
+      userAgent,
+      locale,
+      timezone,
+      viewport,
     });
     res.json({
       tabId,
       url: url || null,
-      fingerprint: {
-        os: fp.os,
-        userAgent: fp.userAgent,
-        languages: fp.languages,
-        timezone: fp.timezone,
-        screen: fp.screen,
-        hardwareConcurrency: fp.hardwareConcurrency,
-        deviceMemory: fp.deviceMemory,
-        gpu: fp.gpu,
-      },
+      engine: 'patchright',
+      stealth: 'binary-level',
     });
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -97,11 +91,6 @@ app.get('/tabs/:id', authMiddleware, async (req, res) => {
     url: entry.page.url(),
     userId: entry.userId,
     createdAt: entry.createdAt,
-    fingerprint: {
-      os: entry.fingerprint.os,
-      userAgent: entry.fingerprint.userAgent,
-      timezone: entry.fingerprint.timezone,
-    },
     stats: entry.stats,
   });
 });
@@ -401,7 +390,10 @@ app.get('/openapi.json', (req, res) => {
           proxy: { type: 'object' },
           userId: { type: 'string' },
           cookies: { type: 'array' },
-          fingerprintOverrides: { type: 'object' },
+          userAgent: { type: 'string' },
+          locale: { type: 'string' },
+          timezone: { type: 'string' },
+          viewport: { type: 'object' },
         } } } } } },
       },
       '/tabs/{id}': { get: { summary: 'Get tab info' }, delete: { summary: 'Close tab' } },

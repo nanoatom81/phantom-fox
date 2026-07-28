@@ -1,41 +1,37 @@
 /**
- * Browser manager — launches Playwright Chromium with stealth config,
- * manages contexts and pages. Each tab gets its own fingerprint.
+ * Browser manager — launches Patchright (binary-patched Playwright Chromium)
+ * with stealth at the engine level. No JS injection needed — Patchright patches
+ * CDP leaks, Runtime.enable fingerprints, and navigator.webdriver at the binary
+ * level before any page JS executes.
+ *
+ * IMPORTANT: Keep context options minimal. Patchright's stealth works best when
+ * we don't override its defaults. Only set what's explicitly provided by the caller.
  */
 
-import { chromium } from 'playwright';
-import { generateFingerprint } from '../stealth/fingerprint.js';
-import { buildInitScript } from '../stealth/inject.js';
+import { chromium } from 'patchright';
 
 class BrowserManager {
   constructor() {
     this.browser = null;
-    this.contexts = new Map(); // tabId -> { context, page, fingerprint, createdAt }
+    this.contexts = new Map(); // tabId -> { context, page, createdAt }
     this.launchOpts = null;
   }
 
   /**
    * Launch the browser (lazy — only when first tab is created)
+   * Patchright requires headless: false (or "new") for maximum stealth.
+   * On headless servers, use xvfb-run or set PHANTOM_FOX_HEADLESS=1.
    */
   async ensureBrowser() {
     if (this.browser && this.browser.isConnected()) return this.browser;
 
+    const headless = process.env.PHANTOM_FOX_HEADLESS === '1' ? true : false;
+
     this.launchOpts = {
-      headless: true,
+      headless,
       args: [
-        '--no-sandbox',
-        '--disable-setuid-sandbox',
-        '--disable-blink-features=AutomationControlled',
-        '--disable-features=IsolateOrigins,site-per-process',
-        '--disable-infobars',
-        '--window-position=0,0',
-        '--ignore-certificate-errors',
-        '--ignore-certificate-errors-spki-list',
         '--no-first-run',
         '--no-default-browser-check',
-        '--disable-dev-shm-usage',
-        '--disable-extensions',
-        // Realistic window size for headless
         '--window-size=1920,1080',
       ],
     };
@@ -45,45 +41,26 @@ class BrowserManager {
   }
 
   /**
-   * Create a new tab with its own context + fingerprint
-   * @param {object} opts - { url, proxy, userId, fingerprint, cookies, headers }
-   * @returns {object} { tabId, page, fingerprint }
+   * Create a new tab with its own isolated context.
+   * Only set context options that are explicitly provided — let Patchright's
+   * defaults handle the rest for maximum stealth.
+   *
+   * @param {object} opts - { url, proxy, userId, cookies, headers, userAgent, locale, timezone, viewport }
+   * @returns {object} { tabId, page }
    */
   async createTab(opts = {}) {
     await this.ensureBrowser();
 
-    const fingerprint = opts.fingerprint || generateFingerprint(opts.fingerprintOverrides || {});
-    const initScript = buildInitScript(fingerprint);
+    // Build context options — only include what's explicitly provided
+    // so Patchright's defaults (which are designed for stealth) aren't overridden
+    const contextOpts = {};
 
-    const contextOpts = {
-      // Use the spoofed user agent
-      userAgent: fingerprint.userAgent,
-      locale: fingerprint.languages[0],
-      timezoneId: fingerprint.timezone,
-      viewport: {
-        width: fingerprint.window.width,
-        height: fingerprint.window.height,
-      },
-      deviceScaleFactor: fingerprint.window.devicePixelRatio,
-      // Don't leak that we're automated
-      ignoreHTTPSErrors: true,
-      // Block unnecessary permissions
-      permissions: [],
-      // Extra HTTP headers that look natural
-      extraHTTPHeaders: {
-        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7',
-        'Accept-Language': fingerprint.languages.join(','),
-        'Accept-Encoding': 'gzip, deflate, br',
-        'Sec-Ch-Ua': '"Chromium";v="131", "Not_A Brand";v="24", "Google Chrome";v="131"',
-        'Sec-Ch-Ua-Mobile': '?0',
-        'Sec-Ch-Ua-Platform': `"${fingerprint.os === 'windows' ? 'Windows' : fingerprint.os === 'macos' ? 'macOS' : 'Linux'}"`,
-        'Sec-Fetch-Dest': 'document',
-        'Sec-Fetch-Mode': 'navigate',
-        'Sec-Fetch-Site': 'none',
-        'Sec-Fetch-User': '?1',
-        'Upgrade-Insecure-Requests': '1',
-      },
-    };
+    if (opts.userAgent) contextOpts.userAgent = opts.userAgent;
+    if (opts.locale) contextOpts.locale = opts.locale;
+    if (opts.timezone) contextOpts.timezoneId = opts.timezone;
+    if (opts.viewport) contextOpts.viewport = opts.viewport;
+
+    contextOpts.ignoreHTTPSErrors = true;
 
     // Proxy support
     if (opts.proxy) {
@@ -94,20 +71,14 @@ class BrowserManager {
       };
     }
 
+    // Extra headers — only if explicitly provided
+    if (opts.headers) {
+      contextOpts.extraHTTPHeaders = opts.headers;
+    }
+
     const context = await this.browser.newContext(contextOpts);
 
-    // Inject stealth script before any page JS runs
-    await context.addInitScript(initScript);
-
-    // Apply screen dimensions via init script (already in inject.js, but reinforce)
-    await context.addInitScript(`
-      Object.defineProperty(screen, 'width', { get: () => ${fingerprint.screen.width}, configurable: true });
-      Object.defineProperty(screen, 'height', { get: () => ${fingerprint.screen.height}, configurable: true });
-      Object.defineProperty(screen, 'availWidth', { get: () => ${fingerprint.screen.availWidth}, configurable: true });
-      Object.defineProperty(screen, 'availHeight', { get: () => ${fingerprint.screen.availHeight}, configurable: true });
-    `);
-
-    // Import cookies if provided (Netscape format or simple array)
+    // Import cookies if provided (array format)
     if (opts.cookies && Array.isArray(opts.cookies)) {
       await context.addCookies(opts.cookies);
     }
@@ -118,18 +89,12 @@ class BrowserManager {
       if (cookies.length > 0) await context.addCookies(cookies);
     }
 
-    // Set extra headers if provided
-    if (opts.headers) {
-      await context.setExtraHTTPHeaders(opts.headers);
-    }
-
     const page = await context.newPage();
 
     const tabId = opts.tabId || `tab_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     this.contexts.set(tabId, {
       context,
       page,
-      fingerprint,
       createdAt: Date.now(),
       userId: opts.userId || 'default',
       url: opts.url || null,
@@ -139,16 +104,16 @@ class BrowserManager {
     // Navigate if URL provided
     if (opts.url) {
       try {
-        await page.goto(opts.url, { waitUntil: 'domcontentloaded', timeout: 30000 });
+        await page.goto(opts.url, { waitUntil: 'load', timeout: 30000 });
+        await page.waitForTimeout(1000).catch(() => {});
         this.contexts.get(tabId).url = opts.url;
         this.contexts.get(tabId).stats.urlsVisited.push(opts.url);
       } catch (e) {
-        // Don't fail tab creation if nav fails — page is still usable
         this.contexts.get(tabId).stats.urlsVisited.push(`${opts.url} (ERROR: ${e.message})`);
       }
     }
 
-    return { tabId, page, fingerprint };
+    return { tabId, page };
   }
 
   async getTab(tabId) {
@@ -184,11 +149,6 @@ class BrowserManager {
         url: entry.page.url(),
         userId: entry.userId,
         createdAt: entry.createdAt,
-        fingerprint: {
-          os: entry.fingerprint.os,
-          userAgent: entry.fingerprint.userAgent,
-          timezone: entry.fingerprint.timezone,
-        },
         stats: entry.stats,
       });
     }
@@ -208,7 +168,7 @@ class BrowserManager {
 }
 
 /**
- * Parse Netscape-format cookie string into Playwright cookie objects
+ * Parse Netscape-format cookie string into Playwright/Patchright cookie objects
  */
 function parseNetscapeCookies(cookieText) {
   const cookies = [];
